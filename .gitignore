@@ -1,0 +1,8 @@
+# dotenv 파일은 절대 커밋하지 않습니다.
+.env
+**/.env
+src/main/resources/.env
+
+# 로컬 빌드 산출물/캐시
+.gradle/
+build/

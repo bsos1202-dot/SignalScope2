@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>종목 검색 · WHY 튜토리얼</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0b1220;
+      --panel: rgba(255, 255, 255, 0.06);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: rgba(255, 255, 255, 0.92);
+      --muted: rgba(255, 255, 255, 0.65);
+      --accent: #7c9cff;
+      --danger: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans KR", sans-serif;
+      background: radial-gradient(1200px 800px at 20% 0%, #142a55 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 18px 60px;
+    }
+    h1 {
+      font-size: 22px;
+      margin: 0 0 6px;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      backdrop-filter: blur(10px);
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    label { font-size: 12px; color: var(--muted); }
+    input[type="search"] {
+      width: min(560px, 100%);
+      padding: 12px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.25);
+      color: var(--text);
+      outline: none;
+    }
+    input[type="search"]:focus {
+      border-color: rgba(124, 156, 255, 0.55);
+      box-shadow: 0 0 0 3px rgba(124, 156, 255, 0.18);
+    }
+    .hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+      display: none;
+    }
+    .spinner.on { display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .out {
+      margin-top: 14px;
+      white-space: pre-wrap;
+      line-height: 1.65;
+      font-size: 14px;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.18);
+      min-height: 120px;
+    }
+    .err { color: var(--danger); }
+    datalist option { font-size: 13px; }
+    code { color: rgba(255, 255, 255, 0.85); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>종목 검색 · WHY 튜토리얼</h1>
+    <p class="sub">
+      종목명을 입력해 자동완성으로 선택하면 <code>/ai/tutorial</code> 을 호출해 시세·공시·뉴스 기반 설명을 불러옵니다.
+      종목 목록은 날짜별로 <code>localStorage</code> 에 캐시합니다.
+    </p>
+
+    <div class="card">
+      <div class="row">
+        <div style="flex: 1; min-width: 240px;">
+          <label for="q">종목 검색</label><br />
+          <input id="q" type="search" list="stock-list" placeholder="예: 삼성전자, 005930" autocomplete="off" />
+          <datalist id="stock-list"></datalist>
+        </div>
+        <div class="row" style="margin-top: 22px;">
+          <div id="spin" class="spinner" aria-label="로딩"></div>
+        </div>
+      </div>
+      <div class="hint">
+        팁: 목록이 비어 있으면 <code>/api/stocks/all</code> 응답을 확인하세요. 마스터 ZIP URL이 없으면 시드 종목만 사용합니다.
+      </div>
+      <div id="out" class="out" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <script>
+    const $q = document.getElementById('q');
+    const $out = document.getElementById('out');
+    const $spin = document.getElementById('spin');
+    const $datalist = document.getElementById('stock-list');
+
+    function todayKey() {
+      const d = new Date();
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function storageKey() {
+      return `stocks_v1_${todayKey()}`;
+    }
+
+    function setLoading(on) {
+      $spin.classList.toggle('on', !!on);
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }
+
+    function nlToBr(text) {
+      return escapeHtml(text).replaceAll('\r\n', '\n').replaceAll('\n', '<br />');
+    }
+
+    async function loadStocksIntoDatalist() {
+      const key = storageKey();
+      const cached = localStorage.getItem(key);
+      if (cached) {
+        try {
+          const items = JSON.parse(cached);
+          fillDatalist(items);
+          return;
+        } catch (e) {
+          localStorage.removeItem(key);
+        }
+      }
+
+      const res = await fetch('/api/stocks/all', { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) {
+        throw new Error('종목 목록을 불러오지 못했습니다. (HTTP ' + res.status + ')');
+      }
+      const items = await res.json();
+      localStorage.setItem(key, JSON.stringify(items));
+      fillDatalist(items);
+    }
+
+    function fillDatalist(items) {
+      $datalist.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      for (const it of items) {
+        const opt = document.createElement('option');
+        opt.value = `${it.name} (${it.code6Digits})`;
+        opt.label = `${it.market} · ${it.code6Digits}`;
+        frag.appendChild(opt);
+      }
+      $datalist.appendChild(frag);
+      window.__STOCKS__ = items;
+    }
+
+    function findCodeBySelection(text) {
+      const items = window.__STOCKS__ || [];
+      const trimmed = String(text || '').trim();
+      if (!trimmed) return null;
+
+      const m = trimmed.match(/\((\d{6})\)\s*$/);
+      if (m) return m[1];
+
+      const hit = items.find((x) => x.name === trimmed || x.code6Digits === trimmed);
+      return hit ? hit.code6Digits : null;
+    }
+
+    async function runTutorial(code6) {
+      setLoading(true);
+      $out.classList.remove('err');
+      $out.innerHTML = '';
+      try {
+        const url = '/ai/tutorial?code=' + encodeURIComponent(code6);
+        const res = await fetch(url, { headers: { 'Accept': 'text/plain;charset=UTF-8' } });
+        const text = await res.text();
+        if (!res.ok) {
+          $out.classList.add('err');
+          $out.innerHTML = nlToBr(text || ('요청 실패 (HTTP ' + res.status + ')'));
+          return;
+        }
+        $out.innerHTML = nlToBr(text);
+      } catch (e) {
+        $out.classList.add('err');
+        $out.innerHTML = nlToBr(String(e && e.message ? e.message : e));
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    $q.addEventListener('change', async () => {
+      const code = findCodeBySelection($q.value);
+      if (!code) {
+        $out.classList.add('err');
+        $out.textContent = '자동완성 목록에서 종목을 선택하거나, "(005930)" 형태로 6자리 코드가 포함되도록 입력해 주세요.';
+        return;
+      }
+      await runTutorial(code);
+    });
+
+    $q.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        $q.dispatchEvent(new Event('change'));
+      }
+    });
+
+    loadStocksIntoDatalist().catch((e) => {
+      $out.classList.add('err');
+      $out.textContent = String(e && e.message ? e.message : e);
+    });
+  </script>
+</body>
+</html>
